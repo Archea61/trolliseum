@@ -1,0 +1,172 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id               String   @id @default(uuid())
+  username         String   @unique
+  email            String   @unique
+  passwordHash     String
+  avatarUrl        String?
+  role             String   @default("USER")      // USER | ADMIN | MODERATOR
+  eloRating        Int      @default(1000)
+  matchesPlayed    Int      @default(0)
+  wins             Int      @default(0)
+  losses           Int      @default(0)
+  draws            Int      @default(0)
+  isBanned         Boolean  @default(false)
+  banReason        String?
+  banExpiresAt     DateTime?
+  isMuted          Boolean  @default(false)       // cannot participate in matches
+  createdAt        DateTime @default(now())
+
+  // Matches where user is defender (thesis author)
+  defenderMatches    Match[] @relation("Defender")
+  // Matches where user is attacker (opponent)
+  attackerMatches    Match[] @relation("Attacker")
+  // Matches where it's currently this user's turn
+  currentTurnMatches Match[] @relation("CurrentTurn")
+  // Matches this user has won
+  wonMatches         Match[] @relation("Winner")
+
+  debateMessages    DebateMessage[]
+  spectatorMessages SpectatorChatMessage[]
+  votesGiven        Vote[]           @relation("Voter")
+  votesReceived     Vote[]           @relation("VotedFor")
+  archiveComments   ArchiveComment[]
+
+  // Reports & warnings
+  reportsFiled      Report[]  @relation("ReportAuthor")
+  reportsAgainst    Report[]  @relation("ReportTarget")
+  warningsReceived  Warning[]
+}
+
+model Category {
+  id      Int     @id @default(autoincrement())
+  name    String  @unique
+  slug    String  @unique
+  matches Match[]
+}
+
+// NOTE: SQLite does not support enums.
+// Valid values are enforced at the application level:
+//   status:    WAITING | LIVE | VOTING | FINISHED | CANCELLED
+//   mode:      BLITZ | RAPID | CLASSIC | DAILY | CUSTOM
+//   winReason: VOTES | TIMEOUT | SURRENDER | DRAW
+
+model Match {
+  id                     String   @id @default(uuid())
+  categoryId             Int
+  category               Category @relation(fields: [categoryId], references: [id])
+  thesis                 String
+  status                 String   @default("WAITING")  // WAITING | LIVE | VOTING | FINISHED | CANCELLED
+  mode                   String                        // BLITZ | RAPID | CLASSIC | DAILY | CUSTOM
+  maxMessagesPerPlayer   Int
+  timePerTurnSeconds     Int
+
+  defenderId             String
+  defender               User     @relation("Defender", fields: [defenderId], references: [id])
+
+  attackerId             String?
+  attacker               User?    @relation("Attacker", fields: [attackerId], references: [id])
+
+  currentTurnUserId      String?
+  currentTurnUser        User?    @relation("CurrentTurn", fields: [currentTurnUserId], references: [id])
+
+  turnExpiresAt          DateTime?
+  defenderMessagesCount  Int      @default(0)
+  attackerMessagesCount  Int      @default(0)
+
+  winnerId               String?
+  winner                 User?    @relation("Winner", fields: [winnerId], references: [id])
+  winReason              String?  // VOTES | TIMEOUT | SURRENDER | DRAW
+
+  createdAt              DateTime @default(now())
+  startedAt              DateTime?
+  finishedAt             DateTime?
+
+  messages               DebateMessage[]
+  spectatorMessages      SpectatorChatMessage[]
+  votes                  Vote[]
+  archiveComments        ArchiveComment[]
+  seedKey                String?  @unique
+}
+
+model DebateMessage {
+  id         String   @id @default(uuid())
+  matchId    String
+  match      Match    @relation(fields: [matchId], references: [id])
+  authorId   String
+  author     User     @relation(fields: [authorId], references: [id])
+  content    String
+  turnNumber Int
+  createdAt  DateTime @default(now())
+}
+
+model SpectatorChatMessage {
+  id        String   @id @default(uuid())
+  matchId   String
+  match     Match    @relation(fields: [matchId], references: [id])
+  authorId  String
+  author    User     @relation(fields: [authorId], references: [id])
+  content   String   // max 300 chars enforced at app level
+  createdAt DateTime @default(now())
+}
+
+model Vote {
+  id         String @id @default(uuid())
+  matchId    String
+  match      Match  @relation(fields: [matchId], references: [id])
+  voterId    String
+  voter      User   @relation("Voter", fields: [voterId], references: [id])
+  votedForId String
+  votedFor   User   @relation("VotedFor", fields: [votedForId], references: [id])
+  weight     Float  @default(1.0)
+
+  @@unique([matchId, voterId])
+}
+
+model ArchiveComment {
+  id        String   @id @default(uuid())
+  matchId   String
+  match     Match    @relation(fields: [matchId], references: [id])
+  authorId  String
+  author    User     @relation(fields: [authorId], references: [id])
+  content   String
+  createdAt DateTime @default(now())
+}
+
+// Reports / complaints from users
+// type: BUG | PLAYER | OTHER
+// status: OPEN | IN_PROGRESS | RESOLVED | REJECTED
+model Report {
+  id            String   @id @default(uuid())
+  type          String                           // BUG | PLAYER | OTHER
+  status        String   @default("OPEN")        // OPEN | IN_PROGRESS | RESOLVED | REJECTED
+  subject       String
+  description   String
+  authorId      String
+  author        User     @relation("ReportAuthor", fields: [authorId], references: [id])
+  targetUserId  String?                          // only for PLAYER reports
+  targetUser    User?    @relation("ReportTarget", fields: [targetUserId], references: [id])
+  adminResponse String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  seedKey       String?  @unique
+}
+
+// Admin warnings to users
+model Warning {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id])
+  reason    String
+  issuedBy  String                               // admin username who issued
+  createdAt DateTime @default(now())
+  seedKey   String?  @unique
+}
